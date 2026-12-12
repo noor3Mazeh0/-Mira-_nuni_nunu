@@ -102,8 +102,15 @@ async function runEventHooks(api, event) {
 }
 
 async function handleMessage(api, event) {
-    const { senderID, threadID, messageID, body } = event;
-    if (!body || String(senderID) === String(botID)) return;
+    // 👇 تحويل النص إلى سلسلة نصية لتجنب الأخطاء إذا كان فارغاً
+    const senderID = event.senderID;
+    const threadID = event.threadID;
+    const messageID = event.messageID;
+    const body = String(event.body || ''); 
+
+    // 👇 السماح بمرور الرسائل التي تحتوي على مرفقات (صوت/صور) حتى لو كان النص فارغاً
+    const hasAttachments = event.attachments && event.attachments.length > 0;
+    if ((!body && !hasAttachments) || String(senderID) === String(botID)) return;
 
     // ═══════════════════════════════════════════════
     // 📊 نظام تتبع نشاط الأعضاء (لأمر الأصنام)
@@ -118,7 +125,7 @@ async function handleMessage(api, event) {
                     fs.ensureDirSync(path.join(__dirname, 'Heba_DB'));
                     fs.writeFileSync(global.activityPath, JSON.stringify(global.activityData));
                 } catch (e) {}
-            }, 5 * 60 * 1000); // حفظ كل 5 دقائق
+            }, 5 * 60 * 1000);
         }
     }
 
@@ -126,7 +133,6 @@ async function handleMessage(api, event) {
         if (!global.activityData[threadID]) global.activityData[threadID] = {};
         global.activityData[threadID][senderID] = Date.now();
     }
-    // ═══════════════════════════════════════════════
 
     // ═══════════════════════════════════════════════
     // 🚫 فلتر الحظر (Banned Users)
@@ -170,6 +176,7 @@ async function handleMessage(api, event) {
 
     const prefix = cfg.getPrefix();
     if (!body.startsWith(prefix)) {
+        // 👇 هنا سيتم تمرير الرسائل الصوتية إلى دالة onMessage الخاصة بأمر "صوت"
         await runMessageHooks({ api, event, helpers, states, deco, cfg, utils });
         return;
     }
@@ -231,8 +238,8 @@ function findFCA() {
     const candidates = [
         process.env.FCA_MODULE, 
         config.FCA_MODULE, 
-        'nexus-fca',                 // 👈 مكتبة الحماية (أصبحت الأولى)
-        '@dongdev/fca-unofficial',   // 👈 المكتبة القديمة (احتياطية)
+        'nexus-fca',
+        '@dongdev/fca-unofficial',
         'fca-unofficial', 
         'ws3-fca'
     ].filter(Boolean);
@@ -309,7 +316,7 @@ function loginOnce(login, appState) {
             userAgent: FB_UA,
             forceLogin: true,         
             online: false,
-            sessionFingerprint: true // 👈 خيار حماية البصمة (خاص بـ nexus-fca)
+            sessionFingerprint: true 
         };
 
         try {
