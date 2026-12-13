@@ -18,6 +18,7 @@
     "@napi-rs/canvas": "^0.1.56",
     "@tteg/tteg": "^0.1.0",
     "axios": "^1.6.0",
+    "better-sqlite3": "^11.0.0",
     "chalk": "^4.1.2",
     "form-data": "^4.0.0",
     "fs-extra": "^11.2.0",
