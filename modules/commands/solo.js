@@ -1248,4 +1248,72 @@ async function handle(api, event, line, via) {
 }
 
 module.exports.config = {
-  name:
+    name: "سولو",
+    aliases: ["solo", "sl", "سولو_ليفلينق"],
+    description: "لعبة RPG كاملة: Solo Leveling Shadow Monarch",
+    usage: "سولو",
+    category: "games",
+    cooldown: 2,
+    adminOnly: false
+};
+
+module.exports.run = async ({ api, event, args }) => {
+    const line = (args || []).join(" ");
+    await handle(api, event, line, "cmd");
+};
+
+// معالج الردود (عندما يرد المستخدم برقم من القائمة)
+module.exports.onMessage = async ({ api, event }) => {
+    if (event.type !== 'message_reply' || !event.messageReply) return false;
+    
+    const replyID = String(event.messageReply.messageID);
+    const session = replySessions.get(replyID);
+    if (!session) return false;
+    
+    if (session.author !== String(event.senderID)) return false;
+
+    const uid = String(event.senderID);
+    const reply = session;
+
+    // التعامل مع طلبات التبادل (Trade)
+    if (reply?.ctx?.trade) {
+        const tt = norm(event.body || "");
+        if (["1", "قبول", "موافق", "نعم", "اقبل"].includes(tt)) {
+            await handle(api, event, `تبادل قبول ${reply.ctx.trade}`, "reply");
+            return true;
+        }
+        if (["2", "رفض", "لا", "ارفض"].includes(tt)) {
+            await handle(api, event, `تبادل رفض ${reply.ctx.trade}`, "reply");
+            return true;
+        }
+        return false;
+    }
+
+    const body = String(event.body || "").trim();
+    if (!body) return false;
+    
+    const t = norm(body), ctx = reply.ctx || { key: "main", rest: [], opts: [] };
+    let line;
+    
+    if (["0", "قائمه", "القائمه", "menu", "رجوع"].includes(t)) {
+        line = "";
+    } else if (/^\d{1,2}$/.test(t)) {
+        const o = ctx.opts[parseInt(t) - 1];
+        if (!o) {
+            api.sendMessage("❌ رقم غير صحيح. اختر رقماً من القائمة أو 0 للرئيسية.", event.threadID, () => {}, event.messageID);
+            return true;
+        }
+        line = o.cmd;
+    } else if (ctx.key === "شخصيات" && ctx.rest.length && ["شراء", "فتح", "تطوير", "ترقيه"].includes(t)) {
+        line = `شخصيات ${t} ${ctx.rest.join(" ")}`;
+    } else if (routeKey(body.split(/\s+/)[0])) {
+        line = body;
+    } else if (ctx.key && ctx.key !== "main") {
+        line = `${ctx.key} ${body}`;
+    } else {
+        line = "";
+    }
+    
+    await handle(api, event, line, "reply");
+    return true;
+};
