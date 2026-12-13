@@ -482,6 +482,374 @@ function hEnter(uid, args) {
   })();
   return `${lines.join("\n")}\n\n🏆 انتصرت!\n✨ +${fmt(xp)} XP   💰 +${fmt(gold)}${cr ? `   💎 +${cr}` : ""}${es ? `   🌑 +${es}` : ""}${drop ? `\n🎁 غنيمة: ${RI[drop.rar]} ${drop.n}` : ""}${lv ? `\n⬆️ ارتفع مستواك ${lv} مرة! (+${lv * 5} نقاط حالة)` : ""}\n\n🌑 جثة ${g.boss[0]} جاهزة — لديك 10 دقائق: سولو استخراج${checkAch(uid)}`;
 }
+function hExtract(uid) {
+  const pe = q("SELECT * FROM pending WHERE uid=? AND kind='extract'").get(uid);
+  if (!pe || pe.exp < now()) return "🌑 لا توجد جثة جاهزة. اهزم زعيم بوابة أولاً.";
+  const d = JSON.parse(pe.data), c = combatant(uid);
+  const chance = clamp(GATES[d.rk].ext + c.ext * 0.03 + P(uid).intel * 0.002, 0.05, 0.9);
+  let msg;
+  db.transaction(() => {
+    q("DELETE FROM pending WHERE uid=? AND kind='extract'").run(uid);
+    qp(uid, "extract", 1);
+    if (Math.random() > chance) { msg = `💨 فشل الاستخراج! تلاشى ظل ${d.boss}...\n(نسبة النجاح كانت ${Math.round(chance * 100)}%)`; return; }
+    const sh = SHADOWS[d.sid], ex = q("SELECT * FROM shadows WHERE uid=? AND sid=?").get(uid, d.sid);
+    if (ex) {
+      if (ex.level < 50) q("UPDATE shadows SET level=level+1 WHERE uid=? AND sid=?").run(uid, d.sid);
+      addMat(uid, "essence", 2);
+      msg = `🌑 "انهض!" — ${sh.ar} موجود لديك، فاندمج الظل الجديد: مستواه +1 (+2🌑)`;
+    } else {
+      const act = q("SELECT COUNT(*) c FROM shadows WHERE uid=? AND active=1").get(uid).c;
+      q("INSERT INTO shadows(uid,sid,active) VALUES(?,?,?)").run(uid, d.sid, act < 3 ? 1 : 0);
+      msg = `🌑 "انهض!" — نجح الاستخراج!\n👤 انضم ${sh.ar} (${sh.n}) إلى جيشك ${act < 3 ? "(نشط)" : "(احتياطي)"}`;
+    }
+  })();
+  return msg + checkAch(uid);
+}
+
+function hShadows(uid, args) {
+  const sub = norm(args[0] || "");
+  const rows = q("SELECT * FROM shadows WHERE uid=?").all(uid);
+  if (["تفعيل", "نشط", "احتياطي", "تطوير", "ترقيه"].includes(sub)) {
+    const id = findShadow(args.slice(1).join(" "));
+    const s = rows.find((r) => r.sid === id);
+    if (!s) return "❌ لا تملك هذا الظل.";
+    const sh = SHADOWS[id];
+    if (sub === "تفعيل" || sub === "نشط") {
+      if (s.active) return "✅ هو نشط بالفعل.";
+      if (rows.filter((r) => r.active).length >= 3) return "❌ الحد 3 ظلال نشطة. أرسل بعضها للاحتياط: سولو ظلال احتياطي <اسم>";
+      q("UPDATE shadows SET active=1 WHERE uid=? AND sid=?").run(uid, id);
+      return `⚔️ ${sh.ar} أصبح ضمن التشكيلة الأساسية.`;
+    }
+    if (sub === "احتياطي") { q("UPDATE shadows SET active=0 WHERE uid=? AND sid=?").run(uid, id); return `🛌 ${sh.ar} انتقل للاحتياط.`; }
+    if (sub === "تطوير") {
+      if (s.level >= 50) return "⭐ أقصى مستوى (50).";
+      const cost = 200 * s.level;
+      if (!spendGold(uid, cost, "shadow_level")) return `❌ تحتاج ${fmt(cost)}💰.`;
+      q("UPDATE shadows SET level=level+1 WHERE uid=? AND sid=?").run(uid, id);
+      return `⬆️ ${sh.ar} أصبح مستوى ${s.level + 1}.`;
+    }
+    if (s.rank >= 5) return "👑 أعلى رتبة (مارشال).";
+    const needLv = (s.rank + 1) * 10, cost = (s.rank + 1) * 3000, es = (s.rank + 1) * 4;
+    if (s.level < needLv) return `❌ يحتاج مستوى ${needLv} للترقية.`;
+    const t = db.transaction(() => { if (!spendGold(uid, cost, "shadow_rank")) return false; if (!spendMat(uid, "essence", es)) throw new Error("e"); q("UPDATE shadows SET rank=rank+1 WHERE uid=? AND sid=?").run(uid, id); return true; });
+    try { if (!t()) return `❌ التكلفة: ${fmt(cost)}💰 + ${es}🌑.`; } catch { return `❌ التكلفة: ${fmt(cost)}💰 + ${es}🌑.`; }
+    return `🌟 ${sh.ar} ترقى إلى رتبة ${SRANKS[s.rank + 1]}!`;
+  }
+  if (!rows.length) return "🌑 لا ظلال لديك بعد. اهزم زعيم بوابة ثم اكتب: سولو استخراج";
+  const fmtS = (r) => `• ${SHADOWS[r.sid].ar} (${SHADOWS[r.sid].n}) — ${SRANKS[r.rank]} Lv.${r.level} — ⚔️ ${Math.round(SHADOWS[r.sid].atk * (1 + 0.15 * (r.level - 1)) * SRMULT[r.rank])}`;
+  const main = rows.filter((r) => r.active).map(fmtS), res = rows.filter((r) => !r.active).map(fmtS);
+  return `🌑 جيش الظلال\n\n⚔️ الأساسية (${main.length}/3):\n${main.join("\n") || "—"}\n\n🛌 الاحتياط:\n${res.join("\n") || "—"}\n\nسولو ظلال تفعيل|احتياطي|تطوير|ترقية <اسم>`;
+}
+
+function hUpgrade(uid, args) {
+  const map = { قوه: "str", القوه: "str", str: "str", حيويه: "vit", الحيويه: "vit", vit: "vit", سرعه: "agi", السرعه: "agi", agi: "agi", ذكاء: "intel", الذكاء: "intel", int: "intel", ادراك: "per", الادراك: "per", per: "per" };
+  const col = map[norm(args[0] || "")];
+  const p = P(uid);
+  if (!col) return `⭐ نقاط الحالة المتاحة: ${p.sp}\nاستخدم: سولو تطوير <قوة/حيوية/سرعة/ذكاء/إدراك> [العدد]`;
+  let n = args[1] ? parseInt(args[1]) : 1;
+  if (!Number.isInteger(n) || n < 1) return "❌ عدد غير صالح.";
+  const r = q(`UPDATE players SET ${col}=${col}+?,sp=sp-? WHERE id=? AND sp>=?`).run(n, n, uid, n);
+  if (!r.changes) return `❌ نقاطك غير كافية (لديك ${p.sp}).`;
+  return `✅ +${n} ${args[0]}.\n\n${hStatus(uid)}`;
+}
+
+function itemLine(it, row) {
+  const st = ["atk", "def", "spd", "hp"].filter((k) => it[k]).map((k) => `${k.toUpperCase()}+${Math.round(it[k] * (1 + 0.1 * (row?.plus || 0)))}`).join(" ");
+  return `${RI[it.rar]} [${it.id}] ${it.n}${row?.plus ? ` +${row.plus}` : ""} — ${st}`;
+}
+
+function hShop(uid, args) {
+  const sub = norm(args[0] || "");
+  if (["شراء", "buy"].includes(sub)) {
+    const it = ITEM[norm(args[1] || "")];
+    const n = Math.max(1, parseInt(args[2]) || 1);
+    if (!it) return "❌ كود غير صحيح. شاهد المتجر: سولو متجر";
+    if (!it.price) return "🔒 هذا العنصر لا يُباع — يُغنم من البوابات والزعماء فقط.";
+    if (n > 20) return "❌ الحد 20 قطعة في المرة.";
+    const ok = db.transaction(() => { if (!spendGold(uid, it.price * n, "shop_buy")) return false; giveItem(uid, it.id, n); return true; })();
+    if (ok) qp(uid, "shop", 1);
+    return ok ? `🛒 اشتريت ${n}× ${it.n} بـ ${fmt(it.price * n)}💰` : `❌ تحتاج ${fmt(it.price * n)}💰.`;
+  }
+  const slot = Object.keys(SLOTS).find((s) => [s, SLOTS[s]].some((x) => norm(x).includes(norm(args[0] || "zzz"))));
+  const list = ITEMS.filter((i) => i.price > 0 && (!slot || i.slot === slot));
+  const out = list.map((i) => `${itemLine(i)} — ${fmt(i.price)}💰`);
+  return `🛒 المتجر${slot ? " — " + SLOTS[slot] : ""}\n\n${out.join("\n")}\n\nشراء: سولو متجر شراء <الكود> [العدد]`;
+}
+
+function hBag(uid, args) {
+  const sub = norm(args[0] || ""), p = P(uid);
+  const rows = q("SELECT * FROM inv WHERE uid=? AND qty>0").all(uid);
+  const get = (id) => rows.find((r) => r.item === norm(id || ""));
+  if (sub === "لبس" || sub === "تجهيز") {
+    const r = get(args[1]); if (!r) return "❌ لا تملك هذا العنصر.";
+    const it = ITEM[r.item];
+    db.transaction(() => {
+      for (const o of rows) if (ITEM[o.item].slot === it.slot && o.equipped) q("UPDATE inv SET equipped=0 WHERE uid=? AND item=?").run(uid, o.item);
+      q("UPDATE inv SET equipped=1 WHERE uid=? AND item=?").run(uid, r.item);
+    })();
+    return `✅ جهّزت ${it.n}.`;
+  }
+  if (sub === "نزع") {
+    const r = get(args[1]); if (!r || !r.equipped) return "❌ هذا العنصر غير مجهز.";
+    q("UPDATE inv SET equipped=0 WHERE uid=? AND item=?").run(uid, r.item);
+    return `✅ نزعت ${ITEM[r.item].n}.`;
+  }
+  if (sub === "بيع") {
+    const r = get(args[1]); if (!r) return "❌ لا تملك هذا العنصر.";
+    const n = Math.max(1, parseInt(args[2]) || 1), it = ITEM[r.item];
+    if (n > r.qty - (r.equipped ? 1 : 0)) return "❌ لا يمكنك بيع القطعة المجهزة أو أكثر مما تملك.";
+    const val = (it.price ? Math.floor(it.price * 0.4) : SELL[it.rar]) * n;
+    db.transaction(() => { q("UPDATE inv SET qty=qty-? WHERE uid=? AND item=?").run(n, uid, r.item); addGold(uid, val, "sell"); })();
+    return `💰 بعت ${n}× ${it.n} مقابل ${fmt(val)}💰`;
+  }
+  if (sub === "تطوير" || sub === "تحسين") {
+    const r = get(args[1]); if (!r) return "❌ لا تملك هذا العنصر.";
+    if (r.plus >= 10) return "⭐ أقصى تطوير (+10).";
+    const it = ITEM[r.item], gold = (r.plus + 1) * 500 * (RARS.indexOf(it.rar) + 1), cr = r.plus + 1;
+    const t = db.transaction(() => { if (!spendGold(uid, gold, "enhance")) return false; if (!spendMat(uid, "crystals", cr)) throw new Error("c"); q("UPDATE inv SET plus=plus+1 WHERE uid=? AND item=?").run(uid, r.item); return true; });
+    try { if (!t()) return `❌ التكلفة: ${fmt(gold)}💰 + ${cr}💎.`; } catch { return `❌ التكلفة: ${fmt(gold)}💰 + ${cr}💎.`; }
+    qp(uid, "enhance", 1);
+    return `🔨 ${it.n} أصبح +${r.plus + 1}!`;
+  }
+  if (!rows.length) return `🎒 حقيبتك فارغة.\n💰 ${p.id === DEV_ID ? "♾️" : fmt(p.gold)}  💎 ${p.crystals}  🌑 ${p.id === DEV_ID ? "♾️" : p.essence}\nاشترِ من: سولو متجر`;
+  const lines = rows.map((r) => `${itemLine(ITEM[r.item], r)}${r.qty > 1 ? ` ×${r.qty}` : ""}${r.equipped ? " ✅" : ""}`);
+  return `🎒 الحقيبة\n💰 ${p.id === DEV_ID ? "♾️" : fmt(p.gold)}  💎 ${p.crystals}  🌑 ${p.id === DEV_ID ? "♾️" : p.essence}\n\n${lines.join("\n")}\n\nسولو حقيبتي لبس|نزع|بيع|تطوير <الكود>`;
+}
+
+function hQuests(uid, args) {
+  const day = today(), ids = dailyIds(day);
+  const prog = Object.fromEntries(q("SELECT * FROM quests WHERE uid=? AND day=?").all(uid, day).map((r) => [r.qid, r]));
+  if (["استلام", "جائزه", "claim"].includes(norm(args[0] || ""))) {
+    let tg = 0, tx = 0, n = 0;
+    db.transaction(() => {
+      for (const id of ids) {
+        const d = QUESTS[id];
+        if (q("UPDATE quests SET claimed=1 WHERE uid=? AND day=? AND qid=? AND claimed=0 AND progress>=?").run(uid, day, id, d.t).changes) { addGold(uid, d.gold, "quest"); addXp(uid, d.xp); tg += d.gold; tx += d.xp; n++; }
+      }
+    })();
+    return n ? `🎁 استلمت ${n} مهام: +${fmt(tg)}💰 +${fmt(tx)} XP${checkAch(uid)}` : "❌ لا توجد مهام مكتملة غير مستلمة.";
+  }
+  const lines = ids.map((id) => { const d = QUESTS[id], r = prog[id], pr = r ? r.progress : 0; return `${r?.claimed ? "✅" : pr >= d.t ? "🎁" : "▫️"} ${d.n} (${fmt(pr)}/${fmt(d.t)}) — ${fmt(d.gold)}💰 ${d.xp}XP`; });
+  return `📜 المهام اليومية\n⏳ تتجدد بعد ${tstr(untilReset())}\n\n${lines.join("\n")}\n\nللاستلام: سولو مهام استلام`;
+}
+
+function hRank(uid, args) {
+  const t = norm(args[0] || "");
+  if (["نقابات", "نقابه"].includes(t)) {
+    const r = q("SELECT g.name,g.points,(SELECT COUNT(*) FROM players WHERE guild_id=g.id) m FROM guilds g ORDER BY points DESC,m DESC LIMIT 10").all();
+    return `🏰 ترتيب النقابات\n\n${r.map((x, i) => `${i + 1}. ${x.name} — ${x.points} نقطة — 👥${x.m}`).join("\n") || "لا توجد نقابات بعد."}`;
+  }
+  if (["مبارزه", "كؤوس", "pvp"].includes(t)) {
+    const r = q("SELECT name,trophies FROM players ORDER BY trophies DESC LIMIT 10").all();
+    return `⚔️ ترتيب المبارزات\n\n${r.map((x, i) => `${i + 1}. ${x.name} — 🏆${x.trophies}`).join("\n")}`;
+  }
+  const r = q("SELECT name,level,xp FROM players ORDER BY level DESC,xp DESC LIMIT 10").all();
+  const me = q("SELECT COUNT(*)+1 c FROM players WHERE level>(SELECT level FROM players WHERE id=?) OR (level=(SELECT level FROM players WHERE id=?) AND xp>(SELECT xp FROM players WHERE id=?))").get(uid, uid, uid).c;
+  return `🏆 ترتيب الصيادين\n\n${r.map((x, i) => `${i + 1}. ${x.name} — Lv.${x.level}`).join("\n")}\n\nترتيبك: #${me}`;
+}
+
+function hGuild(uid, args) {
+  const p = P(uid), sub = norm(args[0] || "");
+  const gd = p.guild_id ? q("SELECT * FROM guilds WHERE id=?").get(p.guild_id) : null;
+  if (sub === "انشاء") {
+    const name = args.slice(1).join(" ").trim();
+    if (gd) return "❌ أنت في نقابة بالفعل.";
+    if (name.length < 3 || name.length > 20) return "❌ اسم النقابة من 3 إلى 20 حرفاً.";
+    if (p.gold < 5000) return "❌ إنشاء نقابة يكلف 5,000💰.";
+    try {
+      db.transaction(() => {
+        if (!spendGold(uid, 5000, "guild_create")) throw new Error("gold");
+        const id = q("INSERT INTO guilds(name,owner,created) VALUES(?,?,?)").run(name, uid, now()).lastInsertRowid;
+        q("UPDATE players SET guild_id=? WHERE id=?").run(id, uid);
+      })();
+    } catch (e) { return e.message === "gold" ? "❌ ذهب غير كافٍ." : "❌ هذا الاسم مستخدم."; }
+    return `🏰 تم إنشاء نقابة「${name}」!${checkAch(uid)}`;
+  }
+  if (!gd) return "🏰 النقابات\n\n• سولو نقابة انشاء <اسم> (5,000💰)\n• سولو ترتيب نقابات";
+  const mem = q("SELECT name,level FROM players WHERE guild_id=? ORDER BY level DESC").all(gd.id);
+  return `🏰 ${gd.name}\n👑 القائد: ${P(gd.owner)?.name}\n🏦 الخزينة: ${fmt(gd.treasury)}💰\n👥 الأعضاء (${mem.length}/30):\n${mem.slice(0, 15).map((m) => `• ${m.name} Lv.${m.level}`).join("\n")}`;
+}
+
+const MAXW = ["ماكس", "max", "اقصي", "الحد", "كامل"];
+const stripMax = (a) => ({ isMax: a.some((x) => MAXW.includes(norm(x))), rest: a.filter((x) => !MAXW.includes(norm(x))) });
+const lvCost = (l) => ({ gold: 300 * l + 15 * l * l, ess: 1 + Math.floor(l / 5) });
+function lvTotal(from, n) { let g = 0, e = 0; for (let l = from; l < from + n; l++) { const c = lvCost(l); g += c.gold; e += c.ess; } return { g, e }; }
+const chCost = (l) => ({ gold: 200 * l + 10 * l * l, ess: 1 + Math.floor(l / 10) });
+function chTotal(from, n) { let g = 0, e = 0; for (let l = from; l < from + n; l++) { const c = chCost(l); g += c.gold; e += c.ess; } return { g, e }; }
+
+function hCharLevel(uid, rawArgs) {
+  const { isMax, rest: args } = stripMax(rawArgs);
+  const p = P(uid);
+  const num = args.map((a) => parseInt(a)).find((x) => Number.isInteger(x));
+  const name = args.filter((a) => !Number.isInteger(parseInt(a))).join(" ");
+  const ch = name ? findChar(name) : CHARS.find((c) => c.id === p.char);
+  if (!ch) return "❌ شخصية غير موجودة.";
+  const co = q("SELECT * FROM chars WHERE uid=? AND cid=?").get(uid, ch.id);
+  if (!co) return `🔒 لم تفتح ${ch.ar} بعد.`;
+  if (co.level >= 50) return `👑 ${ch.ar} وصلت لأقصى مستوى (50).`;
+  let n = isMax ? 5 : clamp(num || 1, 1, Math.min(10, 50 - co.level));
+  const c = chTotal(co.level, n);
+  const run = db.transaction(() => {
+    if (!spendGold(uid, c.g, "char_level")) return false;
+    if (!spendMat(uid, "essence", c.e)) throw new Error("ess");
+    q("UPDATE chars SET level=level+?,xp=0 WHERE uid=? AND cid=?").run(n, uid, ch.id);
+    return true;
+  });
+  let ok;
+  try { ok = run(); } catch { ok = false; }
+  if (!ok) return `❌ تحتاج ${fmt(c.g)}💰 + ${c.e}🌑 لرفع ${ch.ar} ${n} مستويات.`;
+  return `⬆️ ${ch.ar} أصبحت Lv.${co.level + n}! (-${fmt(c.g)}💰 -${c.e}🌑)`;
+}
+
+function hLevelUp(uid, rawArgs) {
+  if (["شخصيه", "شخصيات", "char"].includes(norm(rawArgs[0] || ""))) return hCharLevel(uid, rawArgs.slice(1));
+  const { isMax, rest: args } = stripMax(rawArgs);
+  const p = P(uid);
+  const num = args.map((a) => parseInt(a)).find((x) => Number.isInteger(x));
+  if (p.level >= 100) return "👑 وصلت لأقصى مستوى (100).";
+  let n = isMax ? 5 : clamp(num || 1, 1, Math.min(10, 100 - p.level));
+  const c = lvTotal(p.level, n);
+  const ok = db.transaction(() => {
+    if (!spendGold(uid, c.g, "level_up")) return false;
+    if (!spendMat(uid, "essence", c.e)) throw new Error("ess");
+    q("UPDATE players SET level=level+?,sp=sp+? WHERE id=?").run(n, n * 5, uid);
+    return true;
+  });
+  let res;
+  try { res = ok(); } catch { res = false; }
+  if (!res) return `❌ تحتاج ${fmt(c.g)}💰 + ${c.e}🌑 لرفع ${n} مستويات.`;
+  return `⬆️ ارتفع مستواك إلى ${p.level + n}! (-${fmt(c.g)}💰 -${c.e}🌑)`;
+}
+
+const TKIND = { ذهب: "gold", gold: "gold", بلورات: "crystals", جوهر: "essence", شخصيه: "char", مهاره: "skill", ظل: "shadow", قطعه: "item" };
+let tradeNotice = null;
+function parseTradeItems(str) { return { items: [] }; } // نسخة مبسطة
+function tradeDesc(it) { return ""; }
+function tradeCheck() { return null; }
+function tradeMove() { }
+function hTrade(uid, args, target) { return "🔄 التبادل قيد التطوير حالياً."; }
+
+function hDuel(uid, args, targetId) {
+  const sub = norm(args[0] || "");
+  if (sub === "قبول") {
+    const d = q("SELECT * FROM duels WHERE target=?").get(uid);
+    if (!d) return "❌ لا يوجد تحدٍّ فعّال.";
+    q("DELETE FROM duels WHERE target=?").run(uid);
+    const A = P(d.challenger), B = P(uid);
+    const res = simulate(combatant(d.challenger), combatant(uid), 40);
+    const winner = res.winner === "a" ? d.challenger : res.winner === "b" ? uid : null;
+    if (!winner) return `🤝 تعادل!`;
+    return `🏆 الفائز: ${P(winner).name}`;
+  }
+  if (!targetId) return "⚔️ اكتب: سولو مبارزة @لاعب";
+  q("INSERT INTO duels(challenger,target,ts) VALUES(?,?,?) ON CONFLICT(target) DO UPDATE SET challenger=excluded.challenger,ts=excluded.ts").run(uid, targetId, now());
+  return `⚔️ ${P(uid).name} يتحدى ${P(targetId).name}!\nعلى ${P(targetId).name} كتابة: سولو مبارزة قبول`;
+}
+
+function menuOpts(key, rest, uid) {
+  const L = (cmd, label) => ({ cmd, label });
+  if (key === "main") return [
+    L("منظومة", "حالتي"), L("شخصيتي", "بطاقة شخصيتي"), L("شخصيات", "الشخصيات"), 
+    L("مهاراتي", "المهارات"), L("بوابات", "البوابات"), L("ظلال", "جيش الظلال"),
+    L("متجر", "المتجر"), L("حقيبتي", "الحقيبة"), L("مهام", "المهام"), 
+    L("تطوير", "توزيع النقاط"), L("نقابة", "النقابة"), L("ترتيب", "الترتيب")
+  ];
+  if (key === "بوابات") return GRANK.map((r) => L(`دخول ${r}`, `دخول بوابة ${r}`));
+  if (key === "متجر") return Object.keys(SLOTS).map((s) => L(`متجر ${s}`, SLOTS[s]));
+  return [L("سولو", "القائمة الرئيسية")];
+}
+
+function routeKey(w) {
+  const keys = ["منظومة", "حالتي", "شخصيتي", "شخصيات", "اختيار", "مهاراتي", "بوابات", "دخول", "ظلال", "استخراج", "نقابة", "متجر", "ترتيب", "مهام", "تطوير", "حقيبتي", "مبارزة", "رفع"];
+  return keys.find(k => norm(k) === norm(w));
+}
+
+function runLine(uid, line, event, via, api) {
+  const args = String(line || "").trim().split(/\s+/).filter(Boolean);
+  const key = args.length ? routeKey(args[0]) : null;
+  if (!key) return { key: "main", rest: [], text: "🎮 SOLO LEVELING: SHADOW MONARCH\nمرحباً! اختر من القائمة:" };
+  const rest = args.slice(1);
+  const target = Object.keys(event.mentions || {})[0] || (/^\d{5,}$/.test(rest[0] || "") ? rest[0] : null);
+  
+  const routes = {
+    منظومة: hStatus, حالتي: hStatus, شخصيتي: hMyChar, شخصيات: hChars, اختيار: hPick, 
+    مهاراتي: hSkills, بوابات: hGates, دخول: hEnter, ظلال: hShadows, استخراج: hExtract, 
+    نقابة: hGuild, متجر: hShop, ترتيب: hRank, مهام: hQuests, تطوير: hUpgrade, 
+    حقيبتي: hBag, مبارزة: hDuel, رفع: hLevelUp
+  };
+  
+  let out = key === "مبارزة" ? hDuel(uid, rest, target) : routes[key](uid, rest);
+  return { key, rest, text: out };
+}
+
+const replySessions = new Map();
+const busy = new Set();
+
+async function handle(api, event, line, via) {
+  const uid = String(event.senderID);
+  if (busy.has(uid)) return;
+  busy.add(uid);
+  try {
+    const name = await new Promise((r) => api.getUserInfo(uid, (e, d) => r(e ? 'صياد' : (d[uid]?.name || 'صياد')))).catch(() => 'صياد');
+    ensure(uid, name);
+    if (uid === DEV_ID) q("UPDATE players SET gold=MAX(gold,1000000000000),essence=MAX(essence,1000000000) WHERE id=?").run(uid);
+    if (name !== "صياد") q("UPDATE players SET name=? WHERE id=?").run(name, uid);
+    
+    const res = runLine(uid, line, event, via, api);
+    const opts = menuOpts(res.key, res.rest, uid);
+    let body = String(res.text).slice(0, 1650);
+    const foot = [];
+    if (opts.length) { foot.push(res.key === "main" ? "" : "🔢 رد على هذه الرسالة برقم:"); opts.forEach((o, i) => foot.push(`${i + 1}. ${o.label}`)); }
+    
+    const msg = body + (foot.length ? "\n\n" + foot.join("\n").trim() : "");
+    await new Promise((r) => api.sendMessage(msg.slice(0, 1990), event.threadID, (err, info) => {
+      if (info?.messageID) replySessions.set(String(info.messageID), { author: uid, ctx: { key: res.key, rest: res.rest, opts } });
+      r();
+    }, event.messageID));
+  } catch (e) {
+    console.error("[SOLO]", e);
+    api.sendMessage("⚠️ حدث خطأ داخلي.", event.threadID, () => {}, event.messageID);
+  } finally { busy.delete(uid); }
+}
+
+module.exports.config = {
+    name: "سولو",
+    aliases: ["solo", "sl"],
+    description: "لعبة Solo Leveling RPG",
+    usage: "سولو",
+    category: "games",
+    cooldown: 2,
+    adminOnly: false
+};
+
+module.exports.run = async ({ api, event, args }) => {
+    await handle(api, event, (args || []).join(" "), "cmd");
+};
+
+module.exports.onMessage = async ({ api, event }) => {
+    if (event.type !== 'message_reply' || !event.messageReply) return false;
+    const replyID = String(event.messageReply.messageID);
+    const session = replySessions.get(replyID);
+    if (!session || session.author !== String(event.senderID)) return false;
+
+    const body = String(event.body || "").trim();
+    if (!body) return false;
+    
+    const t = norm(body), ctx = session.ctx || { key: "main", rest: [], opts: [] };
+    let line;
+    
+    if (["0", "قائمه", "القائمه", "menu", "رجوع"].includes(t)) line = "";
+    else if (/^\d{1,2}$/.test(t)) {
+        const o = ctx.opts[parseInt(t) - 1];
+        if (!o) return api.sendMessage("❌ رقم غير صحيح.", event.threadID, () => {}, event.messageID);
+        line = o.cmd;
+    } else if (routeKey(body.split(/\s+/)[0])) line = body;
+    else if (ctx.key && ctx.key !== "main") line = `${ctx.key} ${body}`;
+    else line = "";
+
+    await handle(api, event, line, "reply");
+    return true;
+};
 
 // ═══════════════════════════════════════════════
 // 🎮 محرك الأوامر والردود (Module Exports)
