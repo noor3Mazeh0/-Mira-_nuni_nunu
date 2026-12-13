@@ -1,10 +1,10 @@
-const fs = require('fs');
+const fs = require('fs-extra'); // 👈 تم تعديل هذا السطر هنا
 const path = require('path');
 
 module.exports.config = {
     name: "تحذير",
     aliases: ["warn"],
-    version: "2.0.0",
+    version: "2.0.1",
     credits: "تويكس",
     description: "إعطاء تحذير لعضو (3 تحذيرات = طرد)",
     category: "admin",
