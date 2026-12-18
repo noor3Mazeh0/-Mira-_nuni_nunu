@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "nexus-fca": "latest",
-    "@dongdev/fca-unofficial": "latest",
+    
     "@miraipr0ject/assets": "latest",
     "@napi-rs/canvas": "^0.1.56",
     "@tteg/tteg": "^0.1.0",
